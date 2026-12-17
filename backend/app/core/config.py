@@ -19,6 +19,13 @@ class Settings(BaseSettings):
     # Internal service authentication
     service_token: str = ""
 
+    # Comma-separated exact WhatsApp sender IDs authorized for admin commands
+    admin_whatsapp_ids: str = ""
+
+    @property
+    def admin_ids(self) -> set[str]:
+        return {item.strip() for item in self.admin_whatsapp_ids.split(",") if item.strip()}
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
