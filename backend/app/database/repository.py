@@ -42,19 +42,13 @@ class BotRepository:
 
     def save_inbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> bool:
         def operation(conn):
-            existing = conn.execute(
-                "SELECT 1 FROM messages WHERE external_message_id = ? LIMIT 1",
-                (message_id,),
-            ).fetchone()
-            if existing:
-                return False
-            conn.execute(
-                """INSERT INTO messages
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO messages
                    (id, chat_id, sender_id, external_message_id, body, direction)
                    VALUES (?, ?, ?, ?, ?, 'inbound')""",
                 (str(uuid4()), chat_id, sender_id, message_id, body),
             )
-            return True
+            return cursor.rowcount == 1
         return self._run(operation)
 
     def get_history(self, chat_id: str, sender_id: str, limit: int = 12) -> list[dict[str, str]]:
@@ -71,14 +65,12 @@ class BotRepository:
         return self._run(operation)
 
     def save_outbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> None:
-        def operation(conn):
-            conn.execute(
-                """INSERT OR IGNORE INTO messages
-                   (id, chat_id, sender_id, external_message_id, body, direction)
-                   VALUES (?, ?, ?, ?, ?, 'outbound')""",
-                (str(uuid4()), chat_id, sender_id, f"reply:{message_id}", body),
-            )
-        self._run(operation)
+        self._run(lambda conn: conn.execute(
+            """INSERT OR IGNORE INTO messages
+               (id, chat_id, sender_id, external_message_id, body, direction)
+               VALUES (?, ?, ?, ?, ?, 'outbound')""",
+            (str(uuid4()), chat_id, sender_id, f"reply:{message_id}", body),
+        ))
 
     def clear_user_history(self, chat_id: str, sender_id: str) -> None:
         self._run(lambda conn: conn.execute(
@@ -107,22 +99,21 @@ class BotRepository:
 
     def claim_due_reminders(self, limit: int = 50) -> list[dict[str, str]]:
         now = datetime.now(timezone.utc).isoformat()
-
         def operation(conn):
             rows = conn.execute(
                 """SELECT r.id, r.body, u.whatsapp_id FROM reminders r
                    JOIN users u ON u.id = r.user_id
                    WHERE r.status = 'pending' AND r.due_at <= ?
-                   ORDER BY r.due_at LIMIT ?""",
-                (now, limit),
+                   ORDER BY r.due_at LIMIT ?""", (now, limit)
             ).fetchall()
             claimed = []
             for row in rows:
-                conn.execute(
+                cursor = conn.execute(
                     "UPDATE reminders SET status = 'processing' WHERE id = ? AND status = 'pending'",
                     (row[0],),
                 )
-                claimed.append({"id": row[0], "body": row[1], "whatsapp_id": row[2]})
+                if cursor.rowcount == 1:
+                    claimed.append({"id": row[0], "body": row[1], "whatsapp_id": row[2]})
             return claimed
         return self._run(operation)
 
@@ -137,9 +128,27 @@ class BotRepository:
     def list_reminders(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
         return self._run(lambda conn: conn.execute(
             """SELECT body, due_at FROM reminders
-               WHERE user_id = ? AND status = 'pending'
-               ORDER BY due_at LIMIT ?""",
+               WHERE user_id = ? AND status = 'pending' ORDER BY due_at LIMIT ?""",
             (sender_id, limit),
+        ).fetchall())
+
+    def create_study_resource(
+        self, uploader_id: str, subject: str, title: str, url: str,
+        resource_type: str = "link", tags: str = "",
+    ) -> None:
+        self._run(lambda conn: conn.execute(
+            """INSERT INTO study_resources
+               (id, uploader_id, subject, title, resource_url, resource_type, tags)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (str(uuid4()), uploader_id, subject[:80], title[:120], url, resource_type, tags[:250]),
+        ))
+
+    def list_study_resources(self, subject: str, limit: int = 10) -> list[tuple[str, str, str, str]]:
+        return self._run(lambda conn: conn.execute(
+            """SELECT title, resource_url, resource_type, tags
+               FROM study_resources WHERE lower(subject) = lower(?)
+               ORDER BY created_at DESC LIMIT ?""",
+            (subject[:80], limit),
         ).fetchall())
 
 
