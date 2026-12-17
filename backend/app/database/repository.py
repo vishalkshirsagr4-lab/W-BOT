@@ -99,6 +99,14 @@ class BotRepository:
             return True
         return self._run(operation)
 
+    def get_message_response(self, message_id: str) -> str:
+        row = self._run(lambda conn: conn.execute(
+            """SELECT response_body FROM message_receipts
+               WHERE external_message_id = ? AND status = 'completed'""",
+            (message_id,),
+        ).fetchone())
+        return row[0] if row else ""
+
     def release_message_claim(self, message_id: str) -> None:
         now = datetime.now(timezone.utc).isoformat()
         self._run(lambda conn: conn.execute(
