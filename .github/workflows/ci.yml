@@ -16,7 +16,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r backend/requirements-rebuild.txt
       - run: python -m compileall -q backend/app
-      - run: cd backend && python -m pytest -q tests/test_bot_commands.py
+      - run: cd backend && python -m pytest -q tests/test_bot_commands.py tests/test_turso_repository.py
 
   node:
     runs-on: ubuntu-latest
