@@ -2,6 +2,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import { randomUUID } from 'node:crypto';
 import pino from 'pino';
 import { config } from './config.js';
 
@@ -15,10 +16,60 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
     syncFullHistory: false,
   });
 
+  let reminderTimer;
+  let reminderPollRunning = false;
+
+  async function pollReminders() {
+    if (reminderPollRunning) return;
+    reminderPollRunning = true;
+    try {
+      const response = await fetch(`${config.backendUrl}/internal/reminders/due`, {
+        headers: { 'x-service-token': config.serviceToken },
+      });
+      if (!response.ok) throw new Error(`Reminder poll failed: ${response.status}`);
+      const { reminders = [] } = await response.json();
+      for (const reminder of reminders) {
+        let status = 'sent';
+        try {
+          await sock.sendMessage(reminder.whatsapp_id, {
+            text: `⏰ Reminder\n\n${reminder.body}`,
+          });
+        } catch (error) {
+          status = 'failed';
+          logger.error({ err: error, reminderId: reminder.id }, 'Reminder delivery failed');
+        }
+        try {
+          await fetch(`${config.backendUrl}/internal/reminders/${encodeURIComponent(reminder.id)}/ack`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-service-token': config.serviceToken,
+            },
+            body: JSON.stringify({ status }),
+          });
+        } catch (error) {
+          logger.error({ err: error, reminderId: reminder.id }, 'Reminder acknowledgement failed');
+        }
+      }
+    } catch (error) {
+      logger.warn({ err: error }, 'Reminder polling unavailable');
+    } finally {
+      reminderPollRunning = false;
+    }
+  }
+
   sock.ev.on('creds.update', saveCreds);
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection) onState(connection);
+    if (connection === 'open') {
+      if (!reminderTimer) {
+        void pollReminders();
+        reminderTimer = setInterval(() => void pollReminders(), 30000);
+      }
+    }
     if (connection === 'close') {
+      if (reminderTimer) clearInterval(reminderTimer);
+      reminderTimer = undefined;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code !== DisconnectReason.loggedOut) {
         logger.warn('WhatsApp disconnected; process supervisor should restart gateway');
@@ -39,7 +90,7 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
 
       try {
         const result = await onMessage({
-          message_id: message.key.id || crypto.randomUUID(),
+          message_id: message.key.id || randomUUID(),
           chat_id: chatId,
           sender_id: senderId,
           sender_name: message.pushName || '',

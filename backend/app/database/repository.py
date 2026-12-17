@@ -105,6 +105,35 @@ class BotRepository:
             (str(uuid4()), sender_id, body[:500], due),
         ))
 
+    def claim_due_reminders(self, limit: int = 50) -> list[dict[str, str]]:
+        now = datetime.now(timezone.utc).isoformat()
+
+        def operation(conn):
+            rows = conn.execute(
+                """SELECT r.id, r.body, u.whatsapp_id FROM reminders r
+                   JOIN users u ON u.id = r.user_id
+                   WHERE r.status = 'pending' AND r.due_at <= ?
+                   ORDER BY r.due_at LIMIT ?""",
+                (now, limit),
+            ).fetchall()
+            claimed = []
+            for row in rows:
+                conn.execute(
+                    "UPDATE reminders SET status = 'processing' WHERE id = ? AND status = 'pending'",
+                    (row[0],),
+                )
+                claimed.append({"id": row[0], "body": row[1], "whatsapp_id": row[2]})
+            return claimed
+        return self._run(operation)
+
+    def finish_reminder(self, reminder_id: str, status: str) -> None:
+        if status not in {"sent", "failed"}:
+            raise ValueError("Invalid reminder status")
+        self._run(lambda conn: conn.execute(
+            "UPDATE reminders SET status = ? WHERE id = ? AND status = 'processing'",
+            (status, reminder_id),
+        ))
+
     def list_reminders(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
         return self._run(lambda conn: conn.execute(
             """SELECT body, due_at FROM reminders

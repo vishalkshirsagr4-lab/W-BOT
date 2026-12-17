@@ -8,3 +8,11 @@ class IncomingMessage(BaseModel):
     sender_name: str = Field(default="", max_length=120)
     text: str = Field(min_length=1, max_length=12000)
     is_group: bool = False
+
+
+
+from typing import Literal
+
+
+class ReminderAck(BaseModel):
+    status: Literal["sent", "failed"]

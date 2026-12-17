@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.security import require_gateway_token
 from app.database.repository import repository
-from app.schemas.messages import IncomingMessage
+from app.schemas.messages import IncomingMessage, ReminderAck
 from app.services.ai.groq_client import GroqAI, AIConfigurationError
 from app.services.bot import handle_command, system_prompt
 
@@ -71,3 +71,23 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Message processing or database operation failed") from exc
+
+
+
+@router.get("/reminders/due", dependencies=[Depends(require_gateway_token)])
+async def get_due_reminders() -> dict[str, list[dict[str, str]]]:
+    """Claim due reminders for the persistent WhatsApp gateway to deliver."""
+    try:
+        reminders = await asyncio.to_thread(repository.claim_due_reminders)
+        return {"reminders": reminders}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not load due reminders") from exc
+
+
+@router.post("/reminders/{reminder_id}/ack", dependencies=[Depends(require_gateway_token)])
+async def acknowledge_reminder(reminder_id: str, payload: ReminderAck) -> dict[str, bool]:
+    try:
+        await asyncio.to_thread(repository.finish_reminder, reminder_id, payload.status)
+        return {"ok": True}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update reminder status") from exc
