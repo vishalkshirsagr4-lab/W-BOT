@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -10,10 +11,10 @@ from app.database.repository import BotRepository
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     db_path = tmp_path / "bot-test.db"
-    migration = (tmp_path.parents[0] if False else None)
-    schema_path = __import__("pathlib").Path(__file__).parents[1] / "migrations" / "0001_initial.sql"
+    migrations = Path(__file__).parents[1] / "migrations"
     connection = sqlite3.connect(db_path)
-    connection.executescript(schema_path.read_text(encoding="utf-8"))
+    for migration in sorted(migrations.glob("*.sql")):
+        connection.executescript(migration.read_text(encoding="utf-8"))
     connection.close()
     monkeypatch.setattr(repository_module, "connect", lambda: sqlite3.connect(db_path))
     return BotRepository()
@@ -53,3 +54,16 @@ def test_notes_and_reminders_are_user_owned(repo):
     assert claimed[0]["whatsapp_id"] == "user-a"
     repo.finish_reminder(claimed[0]["id"], "sent")
     assert repo.list_reminders("user-a") == []
+
+
+def test_study_resources_are_searchable_and_publicly_listed(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    repo.register_identity("user-b", "Bob", "chat-2", False)
+    repo.create_study_resource(
+        "user-a", "DBMS", "Normalization notes",
+        "https://example.org/dbms.pdf", "pdf", "semester 3",
+    )
+    assert repo.list_study_resources("dbms") == [
+        ("Normalization notes", "https://example.org/dbms.pdf", "pdf", "semester 3")
+    ]
+    assert repo.list_study_resources("Networking") == []
