@@ -20,3 +20,15 @@ CREATE TABLE IF NOT EXISTS message_receipts (
 
 CREATE INDEX IF NOT EXISTS idx_message_receipts_lease
     ON message_receipts(status, lease_until);
+
+ALTER TABLE notes ADD COLUMN external_action_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_external_action
+    ON notes(external_action_id) WHERE external_action_id IS NOT NULL;
+
+ALTER TABLE reminders ADD COLUMN external_action_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reminders_external_action
+    ON reminders(external_action_id) WHERE external_action_id IS NOT NULL;
+
+ALTER TABLE study_resources ADD COLUMN external_action_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_external_action
+    ON study_resources(external_action_id) WHERE external_action_id IS NOT NULL;
