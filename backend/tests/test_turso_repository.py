@@ -139,3 +139,73 @@ def test_admin_user_listing_is_limited(repo):
     users = repo.admin_list_users(500)
     assert len(users) == 1
     assert users[0]["whatsapp_id"] == "user-1"
+
+
+def test_inbound_message_claim_is_idempotent_and_recoverable(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    assert repo.claim_inbound_message("msg-1", "chat-1", "user-a", "hello") == "acquired"
+    assert repo.claim_inbound_message("msg-1", "chat-1", "user-a", "hello") == "processing"
+    assert repo.complete_inbound_message("msg-1", "chat-1", "user-a", "Hi")
+    assert repo.claim_inbound_message("msg-1", "chat-1", "user-a", "hello") == "completed"
+    history = repo.get_history("chat-1", "user-a")
+    assert [item["content"] for item in history] == ["hello", "Hi"]
+
+
+def test_failed_message_claim_can_be_retried(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    assert repo.claim_inbound_message("msg-retry", "chat-1", "user-a", "hello") == "acquired"
+    repo.release_message_claim("msg-retry")
+    assert repo.claim_inbound_message("msg-retry", "chat-1", "user-a", "hello") == "acquired"
+
+
+def test_command_side_effects_are_idempotent(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    due = datetime.now(timezone.utc) + timedelta(hours=1)
+    repo.create_note("user-a", "Title", "Body", "msg-note")
+    repo.create_note("user-a", "Title", "Body", "msg-note")
+    assert len(repo.list_notes("user-a")) == 1
+
+    repo.create_reminder("user-a", "Call home", due, "msg-reminder")
+    repo.create_reminder("user-a", "Call home", due, "msg-reminder")
+    assert len(repo.list_reminders("user-a")) == 1
+
+    repo.create_study_resource(
+        "user-a", "DBMS", "Notes", "https://example.org/notes", "link", "", "msg-resource"
+    )
+    repo.create_study_resource(
+        "user-a", "DBMS", "Notes", "https://example.org/notes", "link", "", "msg-resource"
+    )
+    assert len(repo.list_study_resources("DBMS")) == 1
+
+
+def test_failed_reminders_retry_and_stop_after_max_attempts(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    repo.create_reminder("user-a", "Retry this", due)
+
+    for attempt in range(1, 6):
+        claimed = repo.claim_due_reminders()
+        assert len(claimed) == 1
+        assert claimed[0]["attempt"] == str(attempt)
+        repo.finish_reminder(claimed[0]["id"], "failed", "temporary send error")
+
+    assert repo.claim_due_reminders() == []
+    rows = repo._run(lambda conn: conn.execute(
+        "SELECT status, attempt_count, last_error FROM reminders"
+    ).fetchall())
+    assert rows == [("failed", 5, "temporary send error")]
+
+
+def test_expired_processing_reminder_lease_is_reclaimed(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    repo.create_reminder("user-a", "Recover me", due)
+    first = repo.claim_due_reminders()
+    assert first[0]["attempt"] == "1"
+    repo._run(lambda conn: conn.execute(
+        "UPDATE reminders SET processing_started_at = ? WHERE id = ?",
+        ((datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(), first[0]["id"]),
+    ))
+    second = repo.claim_due_reminders()
+    assert second[0]["id"] == first[0]["id"]
+    assert second[0]["attempt"] == "2"
