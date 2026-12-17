@@ -41,7 +41,10 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
             text,
         )
         if claim_state == "completed":
-            return {"reply": ""}
+            cached_reply = await asyncio.to_thread(
+                repository.get_message_response, payload.message_id
+            )
+            return {"reply": cached_reply}
         if claim_state != "acquired":
             raise HTTPException(status_code=409, detail="Message is already being processed")
 
