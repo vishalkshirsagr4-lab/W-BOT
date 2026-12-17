@@ -25,6 +25,9 @@ HELP = (
     "/quiz — start or resume your quiz\n"
     "/answer B — submit your answer\n"
     "/leaderboard — show top quiz scores\n"
+    "/cricket-alert team — subscribe to team updates\n"
+    "/cricket-alerts — list your subscriptions\n"
+    "/cricket-unalert team — unsubscribe from updates\n"
     "/calc expression — safe arithmetic calculator\n"
     "/convert 10 km mi — unit conversion\n"
     "/weather city — current weather (needs WEATHER_API_KEY)\n"
@@ -151,6 +154,22 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
         if next_question is None:
             return response + "🏁 Quiz completed! Send /leaderboard to see the top scores."
         return response + _format_question(next_question)
+    if command == "/cricket-alert":
+        if not argument.strip():
+            return "Usage: /cricket-alert team name"
+        try:
+            created = await asyncio.to_thread(repo.subscribe_cricket_alert, sender_id, argument.strip())
+        except ValueError as exc:
+            return str(exc)
+        return ("Cricket team subscription saved: " if created else "Cricket team subscription re-enabled: ") + argument.strip() + ". Note: automatic match notifications are not enabled yet."
+    if command == "/cricket-alerts":
+        teams = await asyncio.to_thread(repo.list_cricket_alerts, sender_id)
+        return "Your cricket subscriptions:\\n" + "\\n".join(f"• {team}" for team in teams) if teams else "You have no cricket subscriptions."
+    if command == "/cricket-unalert":
+        if not argument.strip():
+            return "Usage: /cricket-unalert team name"
+        removed = await asyncio.to_thread(repo.unsubscribe_cricket_alert, sender_id, argument.strip())
+        return "Subscription disabled for " + argument.strip() + "." if removed else "No active subscription found for that team."
     if command == "/leaderboard":
         rows = await asyncio.to_thread(repo.quiz_leaderboard, 10)
         if not rows:
