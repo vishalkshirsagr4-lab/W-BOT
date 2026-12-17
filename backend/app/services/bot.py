@@ -1,6 +1,8 @@
 """Command handling shared by the WhatsApp message endpoint."""
 from __future__ import annotations
 
+import asyncio
+import random
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlsplit
@@ -20,11 +22,13 @@ HELP = (
     "/clear — clear your messages in this chat\n"
     "/study question — explain a study topic\n"
     "/explain topic — explain any topic simply\n"
+    "/quiz — start or resume your quiz\n"
+    "/answer B — submit your answer\n"
+    "/leaderboard — show top quiz scores\n"
     "/calc expression — safe arithmetic calculator\n"
     "/convert 10 km mi — unit conversion\n"
     "/weather city — current weather (needs WEATHER_API_KEY)\n"
     "/cricket or /score India — live cricket (needs CRICKET_API_KEY)\n"
-    "/quiz and /answer B — sample learning quiz\n"
     "/time, /date, /joke, /quote, /motivate\n"
     "Or just send a message to chat with the AI."
 )
@@ -64,6 +68,11 @@ def parse_study_resource(argument: str) -> tuple[str, str, str, str]:
     return subject, title, url, resource_type.lower()
 
 
+def _format_question(question: dict) -> str:
+    options = "\n".join(f"{key}) {value}" for key, value in question["options"].items())
+    return f"🧠 {question['category']} quiz\n\n{question['question']}\n{options}\n\nReply with /answer A, /answer B, /answer C or /answer D."
+
+
 async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optional[str]:
     command, _, argument = text.strip().partition(" ")
     command = command.lower()
@@ -75,16 +84,16 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
     if command in {"/ping", "/status"}:
         return "W-BOT is online. WhatsApp gateway is connected to the backend."
     if command == "/clear":
-        await __import__("asyncio").to_thread(repo.clear_user_history, chat_id, sender_id)
+        await asyncio.to_thread(repo.clear_user_history, chat_id, sender_id)
         return "Your messages in this chat were cleared from the bot's conversation history."
     if command == "/note":
         title, separator, body = argument.partition("|")
         if not separator or not title.strip() or not body.strip():
             return "Usage: /note title | note details"
-        await __import__("asyncio").to_thread(repo.create_note, sender_id, title.strip(), body.strip())
+        await asyncio.to_thread(repo.create_note, sender_id, title.strip(), body.strip())
         return "Note saved."
     if command == "/notes":
-        notes = await __import__("asyncio").to_thread(repo.list_notes, sender_id)
+        notes = await asyncio.to_thread(repo.list_notes, sender_id)
         if not notes:
             return "You have no saved notes yet. Use /note title | details"
         return "Your notes:\n" + "\n".join(f"• {title}: {body}" for title, body in notes)
@@ -93,16 +102,12 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
             subject, title, url, resource_type = parse_study_resource(argument)
         except ValueError as exc:
             return str(exc)
-        await __import__("asyncio").to_thread(
-            repo.create_study_resource, sender_id, subject, title, url, resource_type
-        )
+        await asyncio.to_thread(repo.create_study_resource, sender_id, subject, title, url, resource_type)
         return "Study resource shared successfully."
     if command == "/resources":
         if not argument.strip():
             return "Usage: /resources subject"
-        resources = await __import__("asyncio").to_thread(
-            repo.list_study_resources, argument.strip()
-        )
+        resources = await asyncio.to_thread(repo.list_study_resources, argument.strip())
         if not resources:
             return f"No shared resources found for {argument.strip()} yet."
         lines = [
@@ -115,15 +120,47 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
             due, body = parse_reminder(argument)
         except ValueError as exc:
             return str(exc)
-        await __import__("asyncio").to_thread(repo.create_reminder, sender_id, body, due)
+        await asyncio.to_thread(repo.create_reminder, sender_id, body, due)
         return f"Reminder saved for {due.isoformat()}."
     if command == "/reminders":
-        reminders = await __import__("asyncio").to_thread(repo.list_reminders, sender_id)
+        reminders = await asyncio.to_thread(repo.list_reminders, sender_id)
         if not reminders:
             return "You have no pending reminders."
         return "Your reminders:\n" + "\n".join(f"• {body} — {due}" for body, due in reminders)
+    if command == "/quiz":
+        question = await asyncio.to_thread(repo.start_quiz, sender_id)
+        if question is None:
+            return "🎉 You've completed all available quiz questions. Use /leaderboard to see the scores."
+        return _format_question(question)
+    if command == "/answer":
+        try:
+            result = await asyncio.to_thread(repo.answer_quiz, sender_id, argument)
+        except ValueError:
+            return "Choose one option: /answer A, /answer B, /answer C or /answer D."
+        if result is None:
+            return "You don't have an active question. Send /quiz to start or resume."
+        feedback = (
+            "✅ Correct!" if result["correct"]
+            else f"❌ Not quite. Correct answer: {result['correct_option']}."
+        )
+        response = (
+            f"{feedback}\n{result['explanation']}\n"
+            f"Score: {result['score']}/{result['total']}\n\n"
+        )
+        next_question = await asyncio.to_thread(repo.start_quiz, sender_id)
+        if next_question is None:
+            return response + "🏁 Quiz completed! Send /leaderboard to see the top scores."
+        return response + _format_question(next_question)
+    if command == "/leaderboard":
+        rows = await asyncio.to_thread(repo.quiz_leaderboard, 10)
+        if not rows:
+            return "No quiz scores yet. Send /quiz to begin."
+        lines = [
+            f"{index}. {name or 'Learner'} — {score} correct / {answered} answered"
+            for index, (name, score, answered) in enumerate(rows, start=1)
+        ]
+        return "🏆 QUIZ LEADERBOARD\n" + "\n".join(lines)
     if command == "/joke":
-        import random
         return random.choice(JOKES)
     if command in {"/study", "/explain"}:
         return None if argument.strip() else f"Usage: {command} your question or topic"
