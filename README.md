@@ -13,24 +13,34 @@ AI-powered WhatsApp assistant built with a persistent Baileys gateway, FastAPI, 
 
 1. Copy `.env.example` to `.env`.
 2. Set `GROQ_API_KEY`, `GROQ_MODEL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a long random `SERVICE_TOKEN`.
-3. Apply `backend/migrations/0001_initial.sql` to the Turso database.
+3. Apply the SQL migrations in `backend/migrations/` to the Turso database in numeric order.
 4. Run `docker compose up --build`.
 5. Scan the pairing QR shown in the WhatsApp gateway logs.
 6. Keep the `baileys_auth` volume persistent. Do not delete it unless you intend to pair again.
 
-## WhatsApp commands currently wired to the v2 backend
+## WhatsApp commands
 
-- `/help`, `/ping`
+### Chat and productivity
+- `/help`, `/ping`, `/clear`
 - `/note title | details`, `/notes`
 - `/remind YYYY-MM-DDTHH:MM+05:30 reminder text`, `/reminders`
-- `/clear`, `/study question`, `/joke`
-- Any ordinary text message is sent to Groq with recent chat history.
+- `/study question`, `/explain topic`
+
+### Utilities and learning
+- `/calc (12 + 8) * 3` — arithmetic-only calculator (does not execute Python).
+- `/convert 10 km mi` — supports C/F, km/mi, kg/lbs, and m/ft.
+- `/weather city` — requires optional `WEATHER_API_KEY`.
+- `/cricket`, `/live`, `/score India` — requires optional `CRICKET_API_KEY`.
+- `/quiz`, then `/answer B` — short practice quiz.
+- `/time`, `/date`, `/joke`, `/quote`, `/motivate`.
+
+Ordinary text messages are sent to Groq with recent chat history. Study and explain prompts use beginner-friendly step-by-step instructions.
 
 Due reminders are polled by the connected WhatsApp gateway every 30 seconds. Keep the gateway process and its persistent storage running for delivery.
 
-## Migration status
+## Feature migration status
 
-This is an active rebuild, not yet feature-complete. The original `main` branch contains additional legacy features that still need migration and integration testing, including TTS/media replies, cricket updates, video-download handling, quiz/game flows, study-resource sharing, weather/utilities, and admin/moderation commands. Do not assume those legacy modules are active in the v2 WhatsApp message flow yet.
+The rebuild now includes the text-based command features listed above. The following original features are **not yet migrated** and should not be considered active: TTS/audio media delivery, video downloading, full quiz/game sessions and leaderboards, shared study-resource uploads, cricket alert subscriptions, and admin/moderation workflows. They need dedicated Turso schemas, authorization, gateway media support, and integration tests before being enabled.
 
 ## Important
 
