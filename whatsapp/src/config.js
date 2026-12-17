@@ -1,23 +1,14 @@
-const dotenv = require('dotenv');
-dotenv.config({ path: require('path').resolve(__dirname, '..', '..', '.env') });
+import 'dotenv/config';
 
-function getEnv(name, fallback = '') {
+function required(name) {
   const value = process.env[name];
-  return value === undefined ? fallback : String(value).trim();
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
 }
 
-function getIntEnv(name, fallback) {
-  const value = Number(getEnv(name, fallback));
-  return Number.isFinite(value) ? value : fallback;
-}
-
-function getBoolEnv(name, fallback = false) {
-  const value = getEnv(name, fallback ? 'true' : 'false').toLowerCase();
-  return ['1', 'true', 'yes', 'on'].includes(value);
-}
-
-module.exports = {
-  getEnv,
-  getIntEnv,
-  getBoolEnv,
+export const config = {
+  port: Number(process.env.WHATSAPP_PORT || 3001),
+  backendUrl: process.env.BACKEND_URL || 'http://127.0.0.1:8000',
+  serviceToken: required('SERVICE_TOKEN'),
+  authDir: process.env.BAILEYS_AUTH_DIR || './.baileys_auth',
 };

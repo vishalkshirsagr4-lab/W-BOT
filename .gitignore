@@ -52,6 +52,7 @@ yarn-error.log*
 # -----------------------------
 # WhatsApp Session
 # -----------------------------
+.baileys_auth/
 .wwebjs_auth/
 .wwebjs_cache/
 
