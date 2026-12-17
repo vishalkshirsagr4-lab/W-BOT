@@ -36,6 +36,69 @@ class BotRepository:
             )
         self._run(operation)
 
+    def claim_inbound_message(
+        self, message_id: str, chat_id: str, sender_id: str, body: str,
+        lease_seconds: int = 180,
+    ) -> str:
+        """Atomically claim a message; return acquired, processing, or completed."""
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        lease_text = (now + __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        def operation(conn):
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO message_receipts
+                   (external_message_id, chat_id, sender_id, status, lease_until)
+                   VALUES (?, ?, ?, 'processing', ?)""",
+                (message_id, chat_id, sender_id, lease_text),
+            )
+            if cursor.rowcount == 1:
+                conn.execute(
+                    """INSERT OR IGNORE INTO messages
+                       (id, chat_id, sender_id, external_message_id, body, direction)
+                       VALUES (?, ?, ?, ?, ?, 'inbound')""",
+                    (str(uuid4()), chat_id, sender_id, message_id, body),
+                )
+                return "acquired"
+            row = conn.execute(
+                "SELECT status, lease_until FROM message_receipts WHERE external_message_id = ?",
+                (message_id,),
+            ).fetchone()
+            if not row:
+                return "processing"
+            if row[0] == "completed":
+                return "completed"
+            if row[1] > now_text:
+                return "processing"
+            reclaimed = conn.execute(
+                """UPDATE message_receipts SET lease_until = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE external_message_id = ? AND status = 'processing' AND lease_until <= ?""",
+                (lease_text, message_id, now_text),
+            )
+            return "acquired" if reclaimed.rowcount == 1 else "processing"
+        return self._run(operation)
+
+    def complete_inbound_message(
+        self, message_id: str, chat_id: str, sender_id: str, response: str,
+    ) -> bool:
+        def operation(conn):
+            cursor = conn.execute(
+                """UPDATE message_receipts SET status = 'completed', response_body = ?,
+                   updated_at = CURRENT_TIMESTAMP
+                   WHERE external_message_id = ? AND status = 'processing'""",
+                (response, message_id),
+            )
+            if cursor.rowcount != 1:
+                return False
+            if response:
+                conn.execute(
+                    """INSERT OR IGNORE INTO messages
+                       (id, chat_id, sender_id, external_message_id, body, direction)
+                       VALUES (?, ?, ?, ?, ?, 'outbound')""",
+                    (str(uuid4()), chat_id, sender_id, f"reply:{message_id}", response),
+                )
+            return True
+        return self._run(operation)
+
     def save_inbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> bool:
         def operation(conn):
             cursor = conn.execute(
@@ -74,10 +137,10 @@ class BotRepository:
             (chat_id, sender_id),
         ))
 
-    def create_note(self, sender_id: str, title: str, body: str) -> None:
+    def create_note(self, sender_id: str, title: str, body: str, action_id: str | None = None) -> None:
         self._run(lambda conn: conn.execute(
-            "INSERT INTO notes (id, user_id, title, body) VALUES (?, ?, ?, ?)",
-            (str(uuid4()), sender_id, title[:120], body[:4000]),
+            "INSERT OR IGNORE INTO notes (id, user_id, title, body, external_action_id) VALUES (?, ?, ?, ?, ?)",
+            (str(uuid4()), sender_id, title[:120], body[:4000], action_id),
         ))
 
     def list_notes(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
@@ -86,11 +149,11 @@ class BotRepository:
             (sender_id, limit),
         ).fetchall())
 
-    def create_reminder(self, sender_id: str, body: str, due_at: datetime) -> None:
+    def create_reminder(self, sender_id: str, body: str, due_at: datetime, action_id: str | None = None) -> None:
         due = due_at.astimezone(timezone.utc).isoformat()
         self._run(lambda conn: conn.execute(
-            "INSERT INTO reminders (id, user_id, body, due_at) VALUES (?, ?, ?, ?)",
-            (str(uuid4()), sender_id, body[:500], due),
+            "INSERT OR IGNORE INTO reminders (id, user_id, body, due_at, external_action_id) VALUES (?, ?, ?, ?, ?)",
+            (str(uuid4()), sender_id, body[:500], due, action_id),
         ))
 
     def claim_due_reminders(self, limit: int = 50) -> list[dict[str, str]]:
@@ -130,13 +193,13 @@ class BotRepository:
 
     def create_study_resource(
         self, uploader_id: str, subject: str, title: str, url: str,
-        resource_type: str = "link", tags: str = "",
+        resource_type: str = "link", tags: str = "", action_id: str | None = None,
     ) -> None:
         self._run(lambda conn: conn.execute(
             """INSERT INTO study_resources
-               (id, uploader_id, subject, title, resource_url, resource_type, tags)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid4()), uploader_id, subject[:80], title[:120], url, resource_type, tags[:250]),
+               (id, uploader_id, subject, title, resource_url, resource_type, tags, external_action_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (str(uuid4()), uploader_id, subject[:80], title[:120], url, resource_type, tags[:250], action_id),
         ))
 
     def list_study_resources(self, subject: str, limit: int = 10) -> list[tuple[str, str, str, str]]:
