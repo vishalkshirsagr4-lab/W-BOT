@@ -3,6 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.security import require_gateway_token
+from app.core.config import settings
 from app.database.repository import repository
 from app.schemas.messages import IncomingMessage, ReminderAck
 from app.services.ai.groq_client import GroqAI, AIConfigurationError
@@ -25,6 +26,13 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
             payload.chat_id,
             payload.is_group,
         )
+        admin_authorized = payload.sender_id in settings.admin_ids
+        is_suspended = await asyncio.to_thread(
+            repository.is_user_suspended, payload.sender_id
+        )
+        if is_suspended and not admin_authorized:
+            return {"reply": "This account is currently suspended. Contact the bot administrator if you believe this is a mistake."}
+
         is_new = await asyncio.to_thread(
             repository.save_inbound,
             payload.message_id,
@@ -36,7 +44,7 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
             return {"reply": ""}
 
         command_reply = await handle_command(
-            text, payload.sender_id, payload.chat_id, repository
+            text, payload.sender_id, payload.chat_id, repository, admin_authorized
         )
         if command_reply is not None:
             answer = command_reply
