@@ -1,7 +1,7 @@
 """Turso persistence for the WhatsApp gateway."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from app.database.turso import connect
@@ -43,7 +43,7 @@ class BotRepository:
         """Atomically claim a message; return acquired, processing, or completed."""
         now = datetime.now(timezone.utc)
         now_text = now.isoformat()
-        lease_text = (now + __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        lease_text = (now + timedelta(seconds=lease_seconds)).isoformat()
         def operation(conn):
             cursor = conn.execute(
                 """INSERT OR IGNORE INTO message_receipts
@@ -156,33 +156,66 @@ class BotRepository:
             (str(uuid4()), sender_id, body[:500], due, action_id),
         ))
 
-    def claim_due_reminders(self, limit: int = 50) -> list[dict[str, str]]:
-        now = datetime.now(timezone.utc).isoformat()
+    def claim_due_reminders(self, limit: int = 50, max_attempts: int = 5) -> list[dict[str, str]]:
+        now = datetime.now(timezone.utc)
+        now_text = now.isoformat()
+        stale_before = (now - timedelta(minutes=5)).isoformat()
         def operation(conn):
+            conn.execute(
+                """UPDATE reminders SET status = 'failed', processing_started_at = NULL,
+                   last_error = CASE WHEN last_error = '' THEN 'Delivery lease expired after maximum attempts' ELSE last_error END
+                   WHERE status = 'processing' AND processing_started_at <= ? AND attempt_count >= ?""",
+                (stale_before, max_attempts),
+            )
             rows = conn.execute(
-                """SELECT r.id, r.body, u.whatsapp_id FROM reminders r
+                """SELECT r.id, r.body, u.whatsapp_id, r.attempt_count FROM reminders r
                    JOIN users u ON u.id = r.user_id
-                   WHERE r.status = 'pending' AND r.due_at <= ?
-                   ORDER BY r.due_at LIMIT ?""", (now, limit)
+                   WHERE r.due_at <= ? AND (
+                     r.status = 'pending' OR
+                     (r.status = 'processing' AND r.processing_started_at <= ? AND r.attempt_count < ?)
+                   )
+                   ORDER BY r.due_at LIMIT ?""",
+                (now_text, stale_before, max_attempts, max(1, min(limit, 100))),
             ).fetchall()
             claimed = []
             for row in rows:
                 cursor = conn.execute(
-                    "UPDATE reminders SET status = 'processing' WHERE id = ? AND status = 'pending'",
-                    (row[0],),
+                    """UPDATE reminders SET status = 'processing',
+                       processing_started_at = ?, attempt_count = attempt_count + 1
+                       WHERE id = ? AND (
+                         status = 'pending' OR
+                         (status = 'processing' AND processing_started_at <= ? AND attempt_count < ?)
+                       )""",
+                    (now_text, row[0], stale_before, max_attempts),
                 )
                 if cursor.rowcount == 1:
-                    claimed.append({"id": row[0], "body": row[1], "whatsapp_id": row[2]})
+                    claimed.append({
+                        "id": row[0], "body": row[1], "whatsapp_id": row[2],
+                        "attempt": str(int(row[3]) + 1),
+                    })
             return claimed
         return self._run(operation)
 
-    def finish_reminder(self, reminder_id: str, status: str) -> None:
+    def finish_reminder(self, reminder_id: str, status: str, error: str = "", max_attempts: int = 5) -> bool:
         if status not in {"sent", "failed"}:
             raise ValueError("Invalid reminder status")
-        self._run(lambda conn: conn.execute(
-            "UPDATE reminders SET status = ? WHERE id = ? AND status = 'processing'",
-            (status, reminder_id),
-        ))
+        def operation(conn):
+            row = conn.execute(
+                "SELECT attempt_count FROM reminders WHERE id = ? AND status = 'processing'",
+                (reminder_id,),
+            ).fetchone()
+            if not row:
+                return False
+            next_status = "sent" if status == "sent" else (
+                "pending" if int(row[0]) < max_attempts else "failed"
+            )
+            return conn.execute(
+                """UPDATE reminders SET status = ?, processing_started_at = NULL,
+                   last_error = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE id = ? AND status = 'processing'""",
+                (next_status, error[:500], reminder_id),
+            ).rowcount == 1
+        return self._run(operation)
 
     def list_reminders(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
         return self._run(lambda conn: conn.execute(
