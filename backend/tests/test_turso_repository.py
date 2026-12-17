@@ -81,7 +81,8 @@ def test_quiz_session_resumes_scores_and_populates_leaderboard(repo):
     next_question = repo.start_quiz("user-a")
     assert next_question is not None
     assert next_question["id"] != first["id"]
-    assert repo.answer_quiz("user-a", "Z") if False else True
+    with pytest.raises(ValueError):
+        repo.answer_quiz("user-a", "Z")
 
     # A different user's progress is independent.
     other = repo.start_quiz("user-b")
