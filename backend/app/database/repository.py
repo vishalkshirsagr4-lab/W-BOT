@@ -1,0 +1,117 @@
+"""Turso persistence for the WhatsApp gateway.
+
+The serverless driver is synchronous DB-API, so callers must run repository
+operations in a worker thread rather than blocking FastAPI's event loop.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from app.database.turso import connect
+
+
+class BotRepository:
+    def _run(self, operation):
+        conn = connect()
+        try:
+            result = operation(conn)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def register_identity(self, sender_id: str, sender_name: str, chat_id: str, is_group: bool) -> None:
+        def operation(conn):
+            conn.execute(
+                "INSERT OR IGNORE INTO users (id, whatsapp_id, display_name) VALUES (?, ?, ?)",
+                (sender_id, sender_id, sender_name[:120]),
+            )
+            conn.execute(
+                "UPDATE users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE whatsapp_id = ?",
+                (sender_name[:120], sender_id),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO chats (id, chat_type, title) VALUES (?, ?, ?)",
+                (chat_id, "group" if is_group else "user", ""),
+            )
+        self._run(operation)
+
+    def save_inbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> bool:
+        def operation(conn):
+            existing = conn.execute(
+                "SELECT 1 FROM messages WHERE external_message_id = ? LIMIT 1",
+                (message_id,),
+            ).fetchone()
+            if existing:
+                return False
+            conn.execute(
+                """INSERT INTO messages
+                   (id, chat_id, sender_id, external_message_id, body, direction)
+                   VALUES (?, ?, ?, ?, ?, 'inbound')""",
+                (str(uuid4()), chat_id, sender_id, message_id, body),
+            )
+            return True
+        return self._run(operation)
+
+    def get_history(self, chat_id: str, limit: int = 12) -> list[dict[str, str]]:
+        def operation(conn):
+            rows = conn.execute(
+                """SELECT direction, body FROM messages
+                   WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?""",
+                (chat_id, limit),
+            ).fetchall()
+            return [
+                {"role": "user" if row[0] == "inbound" else "assistant", "content": row[1]}
+                for row in reversed(rows)
+            ]
+        return self._run(operation)
+
+    def save_outbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> None:
+        def operation(conn):
+            conn.execute(
+                """INSERT OR IGNORE INTO messages
+                   (id, chat_id, sender_id, external_message_id, body, direction)
+                   VALUES (?, ?, ?, ?, ?, 'outbound')""",
+                (str(uuid4()), chat_id, sender_id, f"reply:{message_id}", body),
+            )
+        self._run(operation)
+
+    def clear_user_history(self, chat_id: str, sender_id: str) -> None:
+        self._run(lambda conn: conn.execute(
+            "DELETE FROM messages WHERE chat_id = ? AND sender_id = ?",
+            (chat_id, sender_id),
+        ))
+
+    def create_note(self, sender_id: str, title: str, body: str) -> None:
+        self._run(lambda conn: conn.execute(
+            "INSERT INTO notes (id, user_id, title, body) VALUES (?, ?, ?, ?)",
+            (str(uuid4()), sender_id, title[:120], body[:4000]),
+        ))
+
+    def list_notes(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
+        return self._run(lambda conn: conn.execute(
+            "SELECT title, body FROM notes WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+            (sender_id, limit),
+        ).fetchall())
+
+    def create_reminder(self, sender_id: str, body: str, due_at: datetime) -> None:
+        due = due_at.astimezone(timezone.utc).isoformat()
+        self._run(lambda conn: conn.execute(
+            "INSERT INTO reminders (id, user_id, body, due_at) VALUES (?, ?, ?, ?)",
+            (str(uuid4()), sender_id, body[:500], due),
+        ))
+
+    def list_reminders(self, sender_id: str, limit: int = 10) -> list[tuple[str, str]]:
+        return self._run(lambda conn: conn.execute(
+            """SELECT body, due_at FROM reminders
+               WHERE user_id = ? AND status = 'pending'
+               ORDER BY due_at LIMIT ?""",
+            (sender_id, limit),
+        ).fetchall())
+
+
+repository = BotRepository()
