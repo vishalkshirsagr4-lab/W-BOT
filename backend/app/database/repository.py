@@ -1,8 +1,4 @@
-"""Turso persistence for the WhatsApp gateway.
-
-The serverless driver is synchronous DB-API, so callers must run repository
-operations in a worker thread rather than blocking FastAPI's event loop.
-"""
+"""Turso persistence for the WhatsApp gateway."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -149,6 +145,93 @@ class BotRepository:
                FROM study_resources WHERE lower(subject) = lower(?)
                ORDER BY created_at DESC LIMIT ?""",
             (subject[:80], limit),
+        ).fetchall())
+
+    def start_quiz(self, user_id: str) -> dict | None:
+        """Resume the active question, or select the next unanswered question."""
+        def operation(conn):
+            active = conn.execute(
+                """SELECT q.id, q.category, q.question, q.option_a, q.option_b,
+                          q.option_c, q.option_d
+                   FROM quiz_sessions s JOIN quiz_questions q
+                     ON q.id = s.current_question_id
+                   WHERE s.user_id = ?""", (user_id,)
+            ).fetchone()
+            if active:
+                return self._quiz_question(active)
+
+            row = conn.execute(
+                """SELECT q.id, q.category, q.question, q.option_a, q.option_b,
+                          q.option_c, q.option_d
+                   FROM quiz_questions q
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM quiz_attempts a
+                     WHERE a.user_id = ? AND a.question_id = q.id
+                   )
+                   ORDER BY q.category, q.id LIMIT 1""", (user_id,)
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """INSERT INTO quiz_sessions
+                   (user_id, current_question_id, score, total_answered)
+                   VALUES (?, ?, 0, 0)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     current_question_id = excluded.current_question_id,
+                     updated_at = CURRENT_TIMESTAMP""",
+                (user_id, row[0]),
+            )
+            return self._quiz_question(row)
+        return self._run(operation)
+
+    @staticmethod
+    def _quiz_question(row) -> dict:
+        return {
+            "id": row[0], "category": row[1], "question": row[2],
+            "options": {"A": row[3], "B": row[4], "C": row[5], "D": row[6]},
+        }
+
+    def answer_quiz(self, user_id: str, selected_option: str) -> dict | None:
+        option = selected_option.strip().upper()
+        if option not in {"A", "B", "C", "D"}:
+            raise ValueError("Choose A, B, C or D.")
+        def operation(conn):
+            row = conn.execute(
+                """SELECT q.id, q.correct_option, q.explanation, s.score, s.total_answered
+                   FROM quiz_sessions s JOIN quiz_questions q
+                     ON q.id = s.current_question_id
+                   WHERE s.user_id = ?""", (user_id,)
+            ).fetchone()
+            if not row:
+                return None
+            question_id, correct, explanation, score, total = row
+            is_correct = int(option == correct)
+            conn.execute(
+                """INSERT INTO quiz_attempts
+                   (id, user_id, question_id, selected_option, is_correct)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (str(uuid4()), user_id, question_id, option, is_correct),
+            )
+            score += is_correct
+            total += 1
+            conn.execute(
+                """UPDATE quiz_sessions SET current_question_id = NULL,
+                   score = ?, total_answered = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE user_id = ?""", (score, total, user_id)
+            )
+            return {
+                "correct": bool(is_correct), "correct_option": correct,
+                "explanation": explanation, "score": score, "total": total,
+            }
+        return self._run(operation)
+
+    def quiz_leaderboard(self, limit: int = 10) -> list[tuple[str, int, int]]:
+        return self._run(lambda conn: conn.execute(
+            """SELECT u.display_name, SUM(a.is_correct) AS score, COUNT(*) AS answered
+               FROM quiz_attempts a JOIN users u ON u.id = a.user_id
+               GROUP BY a.user_id, u.display_name
+               ORDER BY score DESC, answered DESC, u.display_name ASC LIMIT ?""",
+            (limit,),
         ).fetchall())
 
 
