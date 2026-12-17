@@ -40,6 +40,11 @@ class FakeRepository:
     def __init__(self):
         self.notes = []
         self.resources = []
+        self.question = {
+            "id": "q1", "category": "DBMS", "question": "Which SQL command reads data?",
+            "options": {"A": "INSERT", "B": "UPDATE", "C": "SELECT", "D": "DELETE"},
+        }
+        self.answered = False
 
     def create_note(self, user_id, title, body):
         self.notes.append((user_id, title, body))
@@ -62,6 +67,23 @@ class FakeRepository:
     def clear_user_history(self, chat_id, user_id):
         pass
 
+    def start_quiz(self, user_id):
+        return None if self.answered else self.question
+
+    def answer_quiz(self, user_id, option):
+        if option not in {"A", "B", "C", "D"}:
+            raise ValueError()
+        if self.answered:
+            return None
+        self.answered = True
+        return {
+            "correct": option == "C", "correct_option": "C",
+            "explanation": "SELECT retrieves rows.", "score": int(option == "C"), "total": 1,
+        }
+
+    def quiz_leaderboard(self, limit=10):
+        return [("Alice", 1, 1)]
+
 
 def test_note_command_saves_note():
     repo = FakeRepository()
@@ -81,6 +103,24 @@ def test_resource_commands_save_and_find_resources():
     found = asyncio.run(handle_command("/resources DBMS", "u2", "c2", repo))
     assert "DBMS notes" in found
     assert "https://example.org/dbms.pdf" in found
+
+
+def test_quiz_commands_start_answer_and_show_leaderboard():
+    repo = FakeRepository()
+    question = asyncio.run(handle_command("/quiz", "u1", "c1", repo))
+    assert "Which SQL command reads data?" in question
+    feedback = asyncio.run(handle_command("/answer C", "u1", "c1", repo))
+    assert "Correct" in feedback
+    assert "1/1" in feedback
+    board = asyncio.run(handle_command("/leaderboard", "u1", "c1", repo))
+    assert "Alice" in board
+
+
+def test_answer_without_active_quiz_is_explained():
+    repo = FakeRepository()
+    repo.answered = True
+    reply = asyncio.run(handle_command("/answer B", "u1", "c1", repo))
+    assert "don't have an active question" in reply
 
 
 def test_unknown_command_is_handled():
