@@ -33,18 +33,21 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
         if is_suspended and not admin_authorized:
             return {"reply": "This account is currently suspended. Contact the bot administrator if you believe this is a mistake."}
 
-        is_new = await asyncio.to_thread(
-            repository.save_inbound,
+        claim_state = await asyncio.to_thread(
+            repository.claim_inbound_message,
             payload.message_id,
             payload.chat_id,
             payload.sender_id,
             text,
         )
-        if not is_new:
+        if claim_state == "completed":
             return {"reply": ""}
+        if claim_state != "acquired":
+            raise HTTPException(status_code=409, detail="Message is already being processed")
 
         command_reply = await handle_command(
-            text, payload.sender_id, payload.chat_id, repository, admin_authorized
+            text, payload.sender_id, payload.chat_id, repository,
+            admin_authorized, payload.message_id,
         )
         if command_reply is not None:
             answer = command_reply
@@ -72,18 +75,21 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
             except Exception as exc:
                 raise HTTPException(status_code=502, detail="AI provider unavailable") from exc
 
-        if answer:
-            await asyncio.to_thread(
-                repository.save_outbound,
-                payload.message_id,
-                payload.chat_id,
-                payload.sender_id,
-                answer,
-            )
+        await asyncio.to_thread(
+            repository.complete_inbound_message,
+            payload.message_id,
+            payload.chat_id,
+            payload.sender_id,
+            answer or "",
+        )
         return {"reply": answer or ""}
     except HTTPException:
+        if 'claim_state' in locals() and claim_state == "acquired":
+            await asyncio.to_thread(repository.release_message_claim, payload.message_id)
         raise
     except Exception as exc:
+        if 'claim_state' in locals() and claim_state == "acquired":
+            await asyncio.to_thread(repository.release_message_claim, payload.message_id)
         raise HTTPException(status_code=503, detail="Message processing or database operation failed") from exc
 
 
