@@ -17,6 +17,8 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   });
 
   let reminderTimer;
+  let reconnectTimer;
+  let reconnectAttempts = 0;
   let reminderPollRunning = false;
 
   async function pollReminders() {
@@ -62,6 +64,9 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection) onState(connection);
     if (connection === 'open') {
+      reconnectAttempts = 0;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
       if (!reminderTimer) {
         void pollReminders();
         reminderTimer = setInterval(() => void pollReminders(), 30000);
@@ -72,7 +77,15 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
       reminderTimer = undefined;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code !== DisconnectReason.loggedOut) {
-        logger.warn('WhatsApp disconnected; process supervisor should restart gateway');
+        reconnectAttempts += 1;
+        const delay = Math.min(5000 * (2 ** Math.min(reconnectAttempts - 1, 4)), 60000);
+        logger.warn({ delay, reconnectAttempts }, 'WhatsApp disconnected; scheduling reconnect');
+        reconnectTimer = setTimeout(() => {
+          startWhatsApp({ onState, onMessage, logger }).catch((error) => {
+            logger.error({ err: error }, 'WhatsApp reconnect failed');
+          });
+        }, delay);
+        reconnectTimer.unref?.();
       } else {
         logger.error('WhatsApp session logged out; remove local auth state and pair again');
       }
