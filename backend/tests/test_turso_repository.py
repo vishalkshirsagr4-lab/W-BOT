@@ -147,6 +147,7 @@ def test_inbound_message_claim_is_idempotent_and_recoverable(repo):
     assert repo.claim_inbound_message("msg-1", "chat-1", "user-a", "hello") == "processing"
     assert repo.complete_inbound_message("msg-1", "chat-1", "user-a", "Hi")
     assert repo.claim_inbound_message("msg-1", "chat-1", "user-a", "hello") == "completed"
+    assert repo.get_message_response("msg-1") == "Hi"
     history = repo.get_history("chat-1", "user-a")
     assert [item["content"] for item in history] == ["hello", "Hi"]
 
