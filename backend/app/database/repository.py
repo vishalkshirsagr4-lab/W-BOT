@@ -211,7 +211,7 @@ class BotRepository:
             )
             return conn.execute(
                 """UPDATE reminders SET status = ?, processing_started_at = NULL,
-                   last_error = ?, updated_at = CURRENT_TIMESTAMP
+                   last_error = ?
                    WHERE id = ? AND status = 'processing'""",
                 (next_status, error[:500], reminder_id),
             ).rowcount == 1
