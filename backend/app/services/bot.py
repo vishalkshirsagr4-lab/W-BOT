@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import urlsplit
 
 from app.services.legacy_features import handle_utility_command
 
@@ -12,16 +13,18 @@ HELP = (
     "/ping — check the bot\n"
     "/note title | details — save a private note\n"
     "/notes — list your saved notes\n"
+    "/resource subject | title | https://link | pdf — share a study resource\n"
+    "/resources subject — find shared study resources\n"
     "/remind YYYY-MM-DDTHH:MM+05:30 text — create a reminder\n"
     "/reminders — list your reminders\n"
     "/clear — clear your messages in this chat\n"
     "/study question — explain a study topic\n"
     "/explain topic — explain any topic simply\n"
-    "/quiz and /answer B — quick learning quiz\n"
     "/calc expression — safe arithmetic calculator\n"
     "/convert 10 km mi — unit conversion\n"
     "/weather city — current weather (needs WEATHER_API_KEY)\n"
     "/cricket or /score India — live cricket (needs CRICKET_API_KEY)\n"
+    "/quiz and /answer B — sample learning quiz\n"
     "/time, /date, /joke, /quote, /motivate\n"
     "Or just send a message to chat with the AI."
 )
@@ -34,7 +37,6 @@ JOKES = (
 
 
 def parse_reminder(value: str) -> tuple[datetime, str]:
-    """Parse an ISO-8601 timestamp followed by reminder text."""
     timestamp, separator, body = value.strip().partition(" ")
     if not separator or not body.strip():
         raise ValueError("Use /remind YYYY-MM-DDTHH:MM+05:30 reminder text")
@@ -49,8 +51,20 @@ def parse_reminder(value: str) -> tuple[datetime, str]:
     return due, body.strip()
 
 
+def parse_study_resource(argument: str) -> tuple[str, str, str, str]:
+    parts = [part.strip() for part in argument.split("|")]
+    if len(parts) != 4 or not all(parts):
+        raise ValueError("Usage: /resource subject | title | https://link | note/pdf/pyq/video/link")
+    subject, title, url, resource_type = parts
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Please provide a valid HTTPS link.")
+    if resource_type.lower() not in {"note", "pdf", "pyq", "video", "link"}:
+        raise ValueError("Type must be note, pdf, pyq, video, or link.")
+    return subject, title, url, resource_type.lower()
+
+
 async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optional[str]:
-    """Return a command reply, or None when the message should go to the AI."""
     command, _, argument = text.strip().partition(" ")
     command = command.lower()
 
@@ -74,6 +88,28 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
         if not notes:
             return "You have no saved notes yet. Use /note title | details"
         return "Your notes:\n" + "\n".join(f"• {title}: {body}" for title, body in notes)
+    if command == "/resource":
+        try:
+            subject, title, url, resource_type = parse_study_resource(argument)
+        except ValueError as exc:
+            return str(exc)
+        await __import__("asyncio").to_thread(
+            repo.create_study_resource, sender_id, subject, title, url, resource_type
+        )
+        return "Study resource shared successfully."
+    if command == "/resources":
+        if not argument.strip():
+            return "Usage: /resources subject"
+        resources = await __import__("asyncio").to_thread(
+            repo.list_study_resources, argument.strip()
+        )
+        if not resources:
+            return f"No shared resources found for {argument.strip()} yet."
+        lines = [
+            f"• {title} [{kind}]\n  {url}" + (f"\n  Tags: {tags}" if tags else "")
+            for title, url, kind, tags in resources
+        ]
+        return f"📚 Resources for {argument.strip()}:\n" + "\n".join(lines)
     if command == "/remind":
         try:
             due, body = parse_reminder(argument)
