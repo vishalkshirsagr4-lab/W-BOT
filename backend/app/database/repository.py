@@ -336,7 +336,7 @@ class BotRepository:
         safe_limit = max(1, min(int(limit), 50))
         return self._run(lambda conn: conn.execute(
             """SELECT actor_whatsapp_id, action, target_whatsapp_id, created_at
-               FROM admin_audit_log ORDER BY created_at DESC LIMIT ?""",
+               FROM admin_audit_log ORDER BY created_at DESC, rowid DESC LIMIT ?""",
             (safe_limit,),
         ).fetchall())
 
