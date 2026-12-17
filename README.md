@@ -13,7 +13,7 @@ AI-powered WhatsApp assistant built with a persistent Baileys gateway, FastAPI, 
 
 1. Copy `.env.example` to `.env`.
 2. Set `GROQ_API_KEY`, `GROQ_MODEL`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a long random `SERVICE_TOKEN`.
-3. Apply every SQL migration in `backend/migrations/` to Turso in numeric order. Existing installations must apply new migrations too; do not recreate the database. The quiz session and leaderboard feature requires migration `0003_quiz_sessions.sql`.
+3. Apply every SQL migration in `backend/migrations/` to Turso in numeric order. Existing installations must apply new migrations too; do not recreate the database. The quiz session and leaderboard feature requires migration `0003_quiz_sessions.sql`; cricket team subscriptions require `0004_cricket_alert_subscriptions.sql`.
 4. Run `docker compose up --build`.
 5. Scan the pairing QR shown in the WhatsApp gateway logs.
 6. Keep the `baileys_auth` volume persistent. Do not delete it unless you intend to pair again.
@@ -28,6 +28,9 @@ AI-powered WhatsApp assistant built with a persistent Baileys gateway, FastAPI, 
 - `/quiz` — start or resume a saved quiz session.
 - `/answer B` — submit an answer; feedback and score are saved.
 - `/leaderboard` — view the top quiz scores.
+- `/cricket-alert India` — save a team subscription.
+- `/cricket-alerts` — list your saved team subscriptions.
+- `/cricket-unalert India` — disable a subscription.
 - `/resource subject | title | https://link | pdf` — share a resource link.
 - `/resources subject` — find shared resources for a subject.
 
@@ -47,7 +50,7 @@ Due reminders are polled by the connected WhatsApp gateway every 30 seconds. Kee
 
 ## Feature migration status
 
-Quiz progress is stored per WhatsApp user in Turso. A user can resume an unanswered question after a restart; each question is scored once per user, and `/leaderboard` ranks total correct answers. The current seeded quiz bank is small and should be expanded before production use.\n\nThe rebuild includes the text-based commands above. The following original features are **not yet migrated** and should not be considered active: TTS/audio media delivery, video downloading, full quiz/game sessions and leaderboards, cricket alert subscriptions, and admin/moderation workflows. They need dedicated authorization, gateway media support, and integration tests before being enabled.
+Quiz progress is stored per WhatsApp user in Turso. A user can resume an unanswered question after a restart; each question is scored once per user, and `/leaderboard` ranks total correct answers. The current seeded quiz bank is small and should be expanded before production use.\n\nThe rebuild includes the text-based commands above. The following original features are **not yet migrated** and should not be considered active: TTS/audio media delivery, video downloading, full quiz/game sessions and leaderboards, automatic cricket match alert delivery (subscription storage is implemented, but scheduled match polling and WhatsApp notifications are not yet active), and admin/moderation workflows. They need dedicated authorization, gateway media support, and integration tests before being enabled.
 
 ## Important
 
