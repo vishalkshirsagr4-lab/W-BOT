@@ -4,17 +4,25 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.services.legacy_features import handle_utility_command
+
 HELP = (
     "W-BOT commands\n"
     "/help — show commands\n"
     "/ping — check the bot\n"
     "/note title | details — save a private note\n"
     "/notes — list your saved notes\n"
-    "/remind YYYY-MM-DDTHH:MM text — create a reminder (include timezone)\n"
+    "/remind YYYY-MM-DDTHH:MM+05:30 text — create a reminder\n"
     "/reminders — list your reminders\n"
     "/clear — clear your messages in this chat\n"
     "/study question — explain a study topic\n"
-    "/joke — get a clean joke\n"
+    "/explain topic — explain any topic simply\n"
+    "/quiz and /answer B — quick learning quiz\n"
+    "/calc expression — safe arithmetic calculator\n"
+    "/convert 10 km mi — unit conversion\n"
+    "/weather city — current weather (needs WEATHER_API_KEY)\n"
+    "/cricket or /score India — live cricket (needs CRICKET_API_KEY)\n"
+    "/time, /date, /joke, /quote, /motivate\n"
     "Or just send a message to chat with the AI."
 )
 
@@ -72,7 +80,7 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
         except ValueError as exc:
             return str(exc)
         await __import__("asyncio").to_thread(repo.create_reminder, sender_id, body, due)
-        return f"Reminder saved for {due.isoformat()}. Delivery scheduling is being connected."
+        return f"Reminder saved for {due.isoformat()}."
     if command == "/reminders":
         reminders = await __import__("asyncio").to_thread(repo.list_reminders, sender_id)
         if not reminders:
@@ -81,13 +89,12 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optio
     if command == "/joke":
         import random
         return random.choice(JOKES)
-    if command == "/study":
-        if not argument.strip():
-            return "Usage: /study your question"
-        return None
-    if command.startswith("/"):
-        return "Unknown command. Send /help to see available commands."
-    return None
+    if command in {"/study", "/explain"}:
+        return None if argument.strip() else f"Usage: {command} your question or topic"
+    utility_reply = await handle_utility_command(text)
+    if utility_reply is not None:
+        return utility_reply
+    return "Unknown command. Send /help to see available commands."
 
 
 def system_prompt(is_study: bool = False) -> str:
