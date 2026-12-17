@@ -41,7 +41,7 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
         if command_reply is not None:
             answer = command_reply
         else:
-            history = await asyncio.to_thread(repository.get_history, payload.chat_id)
+            history = await asyncio.to_thread(repository.get_history, payload.chat_id, payload.sender_id)
             # The current inbound message is already persisted in history.
             messages = [{"role": "system", "content": system_prompt(text.lower().startswith("/study "))}]
             messages.extend(history[-13:])

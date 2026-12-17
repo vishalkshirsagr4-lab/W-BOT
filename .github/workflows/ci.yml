@@ -16,6 +16,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r backend/requirements-rebuild.txt
       - run: python -m compileall -q backend/app
+      - run: cd backend && python -m pytest -q
 
   node:
     runs-on: ubuntu-latest

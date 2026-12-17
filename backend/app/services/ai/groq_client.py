@@ -18,9 +18,12 @@ class GroqAI:
         self.client = AsyncGroq(api_key=settings.groq_api_key)
 
     async def reply(self, messages: list[dict[str, str]]) -> str:
-        response = await self.client.chat.completions.create(
-            model=settings.groq_model,
-            messages=messages,
-        )
-        content = response.choices[0].message.content
-        return content or ""
+        try:
+            response = await self.client.chat.completions.create(
+                model=settings.groq_model,
+                messages=messages,
+            )
+            content = response.choices[0].message.content
+            return content or ""
+        finally:
+            await self.client.close()

@@ -57,12 +57,12 @@ class BotRepository:
             return True
         return self._run(operation)
 
-    def get_history(self, chat_id: str, limit: int = 12) -> list[dict[str, str]]:
+    def get_history(self, chat_id: str, sender_id: str, limit: int = 12) -> list[dict[str, str]]:
         def operation(conn):
             rows = conn.execute(
                 """SELECT direction, body FROM messages
-                   WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?""",
-                (chat_id, limit),
+                   WHERE chat_id = ? AND sender_id = ? ORDER BY created_at DESC LIMIT ?""",
+                (chat_id, sender_id, limit),
             ).fetchall()
             return [
                 {"role": "user" if row[0] == "inbound" else "assistant", "content": row[1]}

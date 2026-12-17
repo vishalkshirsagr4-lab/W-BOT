@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -26,8 +27,6 @@ def test_parse_reminder_accepts_future_date():
 class FakeRepository:
     def __init__(self):
         self.notes = []
-        self.reminders = []
-        self.cleared = []
 
     def create_note(self, user_id, title, body):
         self.notes.append((user_id, title, body))
@@ -36,24 +35,22 @@ class FakeRepository:
         return [("DBMS", "Normalization")]
 
     def create_reminder(self, user_id, body, due):
-        self.reminders.append((user_id, body, due))
+        pass
 
     def list_reminders(self, user_id, limit=10):
         return [("Study CN", "2027-01-01T12:00:00+00:00")]
 
     def clear_user_history(self, chat_id, user_id):
-        self.cleared.append((chat_id, user_id))
+        pass
 
 
-@pytest.mark.asyncio
-async def test_note_command_saves_note():
+def test_note_command_saves_note():
     repo = FakeRepository()
-    reply = await handle_command("/note DBMS | Normalization", "u1", "c1", repo)
+    reply = asyncio.run(handle_command("/note DBMS | Normalization", "u1", "c1", repo))
     assert reply == "Note saved."
     assert repo.notes == [("u1", "DBMS", "Normalization")]
 
 
-@pytest.mark.asyncio
-async def test_unknown_command_is_handled():
-    reply = await handle_command("/unknown", "u1", "c1", FakeRepository())
+def test_unknown_command_is_handled():
+    reply = asyncio.run(handle_command("/unknown", "u1", "c1", FakeRepository()))
     assert "Unknown command" in reply
