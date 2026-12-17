@@ -16,3 +16,4 @@ from typing import Literal
 
 class ReminderAck(BaseModel):
     status: Literal["sent", "failed"]
+    error: str = Field(default="", max_length=500)
