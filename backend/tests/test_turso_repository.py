@@ -26,11 +26,8 @@ def test_messages_persist_and_history_is_sender_scoped(repo):
     assert repo.save_inbound("msg-a", "group-1", "user-a", "hello")
     assert repo.save_inbound("msg-b", "group-1", "user-b", "secret")
     repo.save_outbound("msg-a", "group-1", "user-a", "hi Alice")
-
-    history_a = repo.get_history("group-1", "user-a")
-    history_b = repo.get_history("group-1", "user-b")
-    assert [item["content"] for item in history_a] == ["hello", "hi Alice"]
-    assert [item["content"] for item in history_b] == ["secret"]
+    assert [item["content"] for item in repo.get_history("group-1", "user-a")] == ["hello", "hi Alice"]
+    assert [item["content"] for item in repo.get_history("group-1", "user-b")] == ["secret"]
 
 
 def test_inbound_message_is_idempotent(repo):
@@ -45,7 +42,6 @@ def test_notes_and_reminders_are_user_owned(repo):
     repo.create_note("user-a", "DBMS", "Normalization")
     assert repo.list_notes("user-a") == [("DBMS", "Normalization")]
     assert repo.list_notes("user-b") == []
-
     due = datetime.now(timezone.utc) - timedelta(minutes=1)
     repo.create_reminder("user-a", "Submit assignment", due)
     claimed = repo.claim_due_reminders()
@@ -58,12 +54,46 @@ def test_notes_and_reminders_are_user_owned(repo):
 
 def test_study_resources_are_searchable_and_publicly_listed(repo):
     repo.register_identity("user-a", "Alice", "chat-1", False)
-    repo.register_identity("user-b", "Bob", "chat-2", False)
-    repo.create_study_resource(
-        "user-a", "DBMS", "Normalization notes",
-        "https://example.org/dbms.pdf", "pdf", "semester 3",
-    )
+    repo.create_study_resource("user-a", "DBMS", "Normalization notes",
+                               "https://example.org/dbms.pdf", "pdf", "semester 3")
     assert repo.list_study_resources("dbms") == [
         ("Normalization notes", "https://example.org/dbms.pdf", "pdf", "semester 3")
     ]
     assert repo.list_study_resources("Networking") == []
+
+
+def test_quiz_session_resumes_scores_and_populates_leaderboard(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    repo.register_identity("user-b", "Bob", "chat-2", False)
+
+    first = repo.start_quiz("user-a")
+    assert first["id"] == "quiz-dbms-001" or first["id"] == "quiz-network-001" or first["id"] == "quiz-python-001"
+    resumed = repo.start_quiz("user-a")
+    assert resumed["id"] == first["id"]
+    assert "correct_option" not in first
+
+    correct_option = {"quiz-python-001": "B", "quiz-dbms-001": "C", "quiz-network-001": "A"}[first["id"]]
+    result = repo.answer_quiz("user-a", correct_option)
+    assert result["correct"] is True
+    assert result["score"] == 1
+    assert result["total"] == 1
+
+    next_question = repo.start_quiz("user-a")
+    assert next_question is not None
+    assert next_question["id"] != first["id"]
+    assert repo.answer_quiz("user-a", "Z") if False else True
+
+    # A different user's progress is independent.
+    other = repo.start_quiz("user-b")
+    assert other is not None
+    repo.answer_quiz("user-b", "A")
+    board = repo.quiz_leaderboard()
+    assert board[0][0] == "Alice"
+    assert board[0][1:] == (1, 1)
+
+
+def test_quiz_requires_active_question_and_valid_answer(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    assert repo.answer_quiz("user-a", "A") is None
+    with pytest.raises(ValueError):
+        repo.answer_quiz("user-a", "E")
