@@ -28,6 +28,7 @@ HELP = (
     "/cricket-alert team — subscribe to team updates\n"
     "/cricket-alerts — list your subscriptions\n"
     "/cricket-unalert team — unsubscribe from updates\n"
+    "/admin-help — admin commands (allowlisted IDs only)\n"
     "/calc expression — safe arithmetic calculator\n"
     "/convert 10 km mi — unit conversion\n"
     "/weather city — current weather (needs WEATHER_API_KEY)\n"
@@ -76,12 +77,77 @@ def _format_question(question: dict) -> str:
     return f"🧠 {question['category']} quiz\n\n{question['question']}\n{options}\n\nReply with /answer A, /answer B, /answer C or /answer D."
 
 
-async def handle_command(text: str, sender_id: str, chat_id: str, repo) -> Optional[str]:
+async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_authorized: bool = False) -> Optional[str]:
     command, _, argument = text.strip().partition(" ")
     command = command.lower()
 
     if not command.startswith("/"):
         return None
+    if command.startswith("/admin"):
+        if not admin_authorized:
+            try:
+                await asyncio.to_thread(repo.admin_audit, sender_id, "unauthorized_admin_command", "", command)
+            except Exception:
+                pass
+            return "Access denied. This command is restricted to authorized administrators."
+        if command in {"/admin-help"}:
+            return (
+                "Admin commands (restricted):\\n"
+                "/admin-users — list recent users\\n"
+                "/admin-user WHATSAPP_ID — inspect one user\\n"
+                "/admin-suspend WHATSAPP_ID — suspend a user\\n"
+                "/admin-unsuspend WHATSAPP_ID — restore access\\n"
+                "/admin-audit — view recent admin actions"
+            )
+        if command == "/admin-users":
+            await asyncio.to_thread(repo.admin_audit, sender_id, "list_users")
+            users = await asyncio.to_thread(repo.admin_list_users, 15)
+            if not users:
+                return "No registered users."
+            return "Registered users:\\n" + "\\n".join(
+                f"• {item['display_name'] or 'User'} — {item['whatsapp_id']} — "
+                f"{'SUSPENDED' if item['is_suspended'] else 'active'}"
+                for item in users
+            )
+        if command == "/admin-user":
+            target = argument.strip()
+            if not target:
+                return "Usage: /admin-user WHATSAPP_ID"
+            await asyncio.to_thread(repo.admin_audit, sender_id, "inspect_user", target)
+            item = await asyncio.to_thread(repo.admin_get_user, target)
+            if not item:
+                return "User not found."
+            return (
+                f"User: {item['display_name'] or 'User'}\\n"
+                f"WhatsApp ID: {item['whatsapp_id']}\\n"
+                f"Role: {item['role']}\\n"
+                f"Status: {'SUSPENDED' if item['is_suspended'] else 'active'}\\n"
+                f"Joined: {item['created_at']}"
+            )
+        if command in {"/admin-suspend", "/admin-unsuspend"}:
+            target = argument.strip()
+            if not target:
+                return f"Usage: {command} WHATSAPP_ID"
+            try:
+                changed = await asyncio.to_thread(
+                    repo.admin_set_suspended, sender_id, target,
+                    command == "/admin-suspend",
+                )
+            except ValueError as exc:
+                return str(exc)
+            if not changed:
+                return "User not found."
+            return ("User suspended: " if command == "/admin-suspend" else "User access restored: ") + target
+        if command == "/admin-audit":
+            await asyncio.to_thread(repo.admin_audit, sender_id, "view_audit_log")
+            rows = await asyncio.to_thread(repo.admin_list_audit, 10)
+            if not rows:
+                return "No admin audit events yet."
+            return "Recent admin activity:\\n" + "\\n".join(
+                f"• {action} — target: {target or '-'} — by: {actor} — {created}"
+                for actor, action, target, created in rows
+            )
+        return "Unknown admin command. Send /admin-help."
     if command in {"/help", "/menu", "/start"}:
         return HELP
     if command in {"/ping", "/status"}:
