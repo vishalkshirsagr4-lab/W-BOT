@@ -98,3 +98,16 @@ def test_quiz_requires_active_question_and_valid_answer(repo):
     assert repo.answer_quiz("user-a", "A") is None
     with pytest.raises(ValueError):
         repo.answer_quiz("user-a", "E")
+
+
+def test_cricket_subscriptions_are_user_scoped_and_can_be_disabled(repo):
+    repo.register_identity("user-a", "Alice", "chat-1", False)
+    repo.register_identity("user-b", "Bob", "chat-2", False)
+    assert repo.subscribe_cricket_alert("user-a", "India") is True
+    assert repo.subscribe_cricket_alert("user-a", "india") is False
+    assert repo.list_cricket_alerts("user-a") == ["India"]
+    assert repo.list_cricket_alerts("user-b") == []
+    assert repo.unsubscribe_cricket_alert("user-a", "INDIA") is True
+    assert repo.list_cricket_alerts("user-a") == []
+    assert repo.subscribe_cricket_alert("user-a", "India") is False
+    assert repo.list_cricket_alerts("user-a") == ["India"]
