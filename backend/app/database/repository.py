@@ -274,5 +274,71 @@ class BotRepository:
             (user_id, team_name.strip()),
         ).rowcount == 1)
 
+    def is_user_suspended(self, whatsapp_id: str) -> bool:
+        row = self._run(lambda conn: conn.execute(
+            "SELECT is_suspended FROM users WHERE whatsapp_id = ?",
+            (whatsapp_id,),
+        ).fetchone())
+        return bool(row[0]) if row else False
+
+    def admin_list_users(self, limit: int = 20) -> list[dict[str, str | int]]:
+        safe_limit = max(1, min(int(limit), 50))
+        return self._run(lambda conn: [
+            {"whatsapp_id": row[0], "display_name": row[1],
+             "role": row[2], "is_suspended": int(row[3])}
+            for row in conn.execute(
+                """SELECT whatsapp_id, display_name, role, is_suspended
+                   FROM users ORDER BY created_at DESC LIMIT ?""",
+                (safe_limit,),
+            ).fetchall()
+        ])
+
+    def admin_get_user(self, whatsapp_id: str) -> dict | None:
+        row = self._run(lambda conn: conn.execute(
+            """SELECT whatsapp_id, display_name, role, is_suspended, created_at
+               FROM users WHERE whatsapp_id = ?""",
+            (whatsapp_id,),
+        ).fetchone())
+        if not row:
+            return None
+        return {"whatsapp_id": row[0], "display_name": row[1], "role": row[2],
+                "is_suspended": int(row[3]), "created_at": row[4]}
+
+    def admin_set_suspended(self, actor_id: str, target_id: str, suspended: bool) -> bool:
+        if actor_id == target_id:
+            raise ValueError("Admins cannot suspend their own account.")
+        def operation(conn):
+            cursor = conn.execute(
+                "UPDATE users SET is_suspended = ?, updated_at = CURRENT_TIMESTAMP WHERE whatsapp_id = ?",
+                (int(suspended), target_id),
+            )
+            if cursor.rowcount != 1:
+                return False
+            conn.execute(
+                """INSERT INTO admin_audit_log
+                   (id, actor_whatsapp_id, action, target_whatsapp_id, details)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (str(uuid4()), actor_id, "user_suspended" if suspended else "user_unsuspended",
+                 target_id, "Changed through WhatsApp admin command"),
+            )
+            return True
+        return self._run(operation)
+
+    def admin_audit(self, actor_id: str, action: str, target_id: str = "", details: str = "") -> None:
+        self._run(lambda conn: conn.execute(
+            """INSERT INTO admin_audit_log
+               (id, actor_whatsapp_id, action, target_whatsapp_id, details)
+               VALUES (?, ?, ?, ?, ?)""",
+            (str(uuid4()), actor_id, action[:80], target_id[:160], details[:500]),
+        ))
+
+    def admin_list_audit(self, limit: int = 10) -> list[tuple[str, str, str, str]]:
+        safe_limit = max(1, min(int(limit), 50))
+        return self._run(lambda conn: conn.execute(
+            """SELECT actor_whatsapp_id, action, target_whatsapp_id, created_at
+               FROM admin_audit_log ORDER BY created_at DESC LIMIT ?""",
+            (safe_limit,),
+        ).fetchall())
+
 
 repository = BotRepository()
