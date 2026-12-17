@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import pino from 'pino';
 import { config } from './config.js';
 
+let reconnectAttempts = 0;
+
 export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
   const sock = makeWASocket({
@@ -18,7 +20,6 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
 
   let reminderTimer;
   let reconnectTimer;
-  let reconnectAttempts = 0;
   let reminderPollRunning = false;
 
   async function pollReminders() {
