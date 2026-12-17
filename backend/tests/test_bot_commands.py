@@ -45,6 +45,7 @@ class FakeRepository:
             "options": {"A": "INSERT", "B": "UPDATE", "C": "SELECT", "D": "DELETE"},
         }
         self.answered = False
+        self.cricket_teams = []
 
     def create_note(self, user_id, title, body):
         self.notes.append((user_id, title, body))
@@ -83,6 +84,20 @@ class FakeRepository:
 
     def quiz_leaderboard(self, limit=10):
         return [("Alice", 1, 1)]
+
+    def subscribe_cricket_alert(self, user_id, team):
+        if team.lower() in [item.lower() for item in self.cricket_teams]:
+            return False
+        self.cricket_teams.append(team)
+        return True
+
+    def list_cricket_alerts(self, user_id):
+        return self.cricket_teams
+
+    def unsubscribe_cricket_alert(self, user_id, team):
+        before = len(self.cricket_teams)
+        self.cricket_teams = [item for item in self.cricket_teams if item.lower() != team.lower()]
+        return len(self.cricket_teams) != before
 
 
 def test_note_command_saves_note():
@@ -126,3 +141,17 @@ def test_answer_without_active_quiz_is_explained():
 def test_unknown_command_is_handled():
     reply = asyncio.run(handle_command("/unknown", "u1", "c1", FakeRepository()))
     assert "Unknown command" in reply
+
+
+def test_cricket_subscription_commands():
+    repo = FakeRepository()
+    saved = asyncio.run(handle_command("/cricket-alert India", "u1", "c1", repo))
+    assert "subscription saved" in saved
+    assert "automatic match notifications are not enabled yet" in saved
+    listing = asyncio.run(handle_command("/cricket-alerts", "u1", "c1", repo))
+    assert "India" in listing
+    removed = asyncio.run(handle_command("/cricket-unalert India", "u1", "c1", repo))
+    assert "disabled" in removed
+    assert "no cricket subscriptions" in asyncio.run(
+        handle_command("/cricket-alerts", "u1", "c1", repo)
+    )
