@@ -239,18 +239,23 @@ class BotRepository:
         if not team:
             raise ValueError("Enter a team name.")
         def operation(conn):
-            cursor = conn.execute(
-                """INSERT OR IGNORE INTO cricket_alert_subscriptions
+            existing = conn.execute(
+                """SELECT id FROM cricket_alert_subscriptions
+                   WHERE user_id = ? AND lower(team_name) = lower(?) LIMIT 1""",
+                (user_id, team),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE cricket_alert_subscriptions SET active = 1 WHERE id = ?",
+                    (existing[0],),
+                )
+                return False
+            conn.execute(
+                """INSERT INTO cricket_alert_subscriptions
                    (id, user_id, team_name, active) VALUES (?, ?, ?, 1)""",
                 (str(uuid4()), user_id, team),
             )
-            if cursor.rowcount == 0:
-                conn.execute(
-                    """UPDATE cricket_alert_subscriptions SET active = 1
-                       WHERE user_id = ? AND lower(team_name) = lower(?)""",
-                    (user_id, team),
-                )
-            return cursor.rowcount == 1
+            return True
         return self._run(operation)
 
     def list_cricket_alerts(self, user_id: str) -> list[str]:
