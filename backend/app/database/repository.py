@@ -245,7 +245,7 @@ class BotRepository:
         resource_type: str = "link", tags: str = "", action_id: str | None = None,
     ) -> None:
         self._run(lambda conn: conn.execute(
-            """INSERT INTO study_resources
+            """INSERT OR IGNORE INTO study_resources
                (id, uploader_id, subject, title, resource_url, resource_type, tags, external_action_id)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (str(uuid4()), uploader_id, subject[:80], title[:120], url, resource_type, tags[:250], action_id),
