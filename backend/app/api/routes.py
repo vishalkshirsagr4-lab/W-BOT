@@ -106,7 +106,7 @@ async def get_due_reminders() -> dict[str, list[dict[str, str]]]:
 @router.post("/reminders/{reminder_id}/ack", dependencies=[Depends(require_gateway_token)])
 async def acknowledge_reminder(reminder_id: str, payload: ReminderAck) -> dict[str, bool]:
     try:
-        await asyncio.to_thread(repository.finish_reminder, reminder_id, payload.status)
+        await asyncio.to_thread(repository.finish_reminder, reminder_id, payload.status, payload.error)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update reminder status") from exc
