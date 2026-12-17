@@ -33,13 +33,15 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
       const { reminders = [] } = await response.json();
       for (const reminder of reminders) {
         let status = 'sent';
+        let deliveryError = '';
         try {
           await sock.sendMessage(reminder.whatsapp_id, {
             text: `⏰ Reminder\n\n${reminder.body}`,
           });
         } catch (error) {
           status = 'failed';
-          logger.error({ err: error, reminderId: reminder.id }, 'Reminder delivery failed');
+          deliveryError = String(error?.message || error).slice(0, 500);
+          logger.error({ err: error, reminderId: reminder.id, attempt: reminder.attempt }, 'Reminder delivery failed');
         }
         try {
           await fetch(`${config.backendUrl}/internal/reminders/${encodeURIComponent(reminder.id)}/ack`, {
@@ -48,7 +50,7 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
               'content-type': 'application/json',
               'x-service-token': config.serviceToken,
             },
-            body: JSON.stringify({ status }),
+            body: JSON.stringify({ status, error: deliveryError }),
           });
         } catch (error) {
           logger.error({ err: error, reminderId: reminder.id }, 'Reminder acknowledgement failed');
