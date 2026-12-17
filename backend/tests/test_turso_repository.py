@@ -111,3 +111,31 @@ def test_cricket_subscriptions_are_user_scoped_and_can_be_disabled(repo):
     assert repo.list_cricket_alerts("user-a") == []
     assert repo.subscribe_cricket_alert("user-a", "India") is False
     assert repo.list_cricket_alerts("user-a") == ["India"]
+
+
+def test_admin_suspension_is_audited_and_reversible(repo):
+    repo.register_identity("admin-1", "Admin", "chat-admin", False)
+    repo.register_identity("user-1", "Learner", "chat-user", False)
+    assert repo.is_user_suspended("user-1") is False
+    assert repo.admin_set_suspended("admin-1", "user-1", True) is True
+    assert repo.is_user_suspended("user-1") is True
+    profile = repo.admin_get_user("user-1")
+    assert profile["is_suspended"] == 1
+    assert repo.admin_set_suspended("admin-1", "user-1", False) is True
+    assert repo.is_user_suspended("user-1") is False
+    audit = repo.admin_list_audit()
+    assert [row[1] for row in audit] == ["user_unsuspended", "user_suspended"]
+
+
+def test_admin_cannot_suspend_self_or_unknown_user(repo):
+    repo.register_identity("admin-1", "Admin", "chat-admin", False)
+    with pytest.raises(ValueError, match="own account"):
+        repo.admin_set_suspended("admin-1", "admin-1", True)
+    assert repo.admin_set_suspended("admin-1", "missing", True) is False
+
+
+def test_admin_user_listing_is_limited(repo):
+    repo.register_identity("user-1", "Learner", "chat-user", False)
+    users = repo.admin_list_users(500)
+    assert len(users) == 1
+    assert users[0]["whatsapp_id"] == "user-1"
