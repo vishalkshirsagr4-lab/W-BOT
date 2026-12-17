@@ -99,6 +99,14 @@ class BotRepository:
             return True
         return self._run(operation)
 
+    def release_message_claim(self, message_id: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        self._run(lambda conn: conn.execute(
+            """UPDATE message_receipts SET lease_until = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE external_message_id = ? AND status = 'processing'""",
+            (now, message_id),
+        ))
+
     def save_inbound(self, message_id: str, chat_id: str, sender_id: str, body: str) -> bool:
         def operation(conn):
             cursor = conn.execute(
