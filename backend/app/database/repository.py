@@ -234,5 +234,40 @@ class BotRepository:
             (limit,),
         ).fetchall())
 
+    def subscribe_cricket_alert(self, user_id: str, team_name: str) -> bool:
+        team = team_name.strip()[:80]
+        if not team:
+            raise ValueError("Enter a team name.")
+        def operation(conn):
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO cricket_alert_subscriptions
+                   (id, user_id, team_name, active) VALUES (?, ?, ?, 1)""",
+                (str(uuid4()), user_id, team),
+            )
+            if cursor.rowcount == 0:
+                conn.execute(
+                    """UPDATE cricket_alert_subscriptions SET active = 1
+                       WHERE user_id = ? AND lower(team_name) = lower(?)""",
+                    (user_id, team),
+                )
+            return cursor.rowcount == 1
+        return self._run(operation)
+
+    def list_cricket_alerts(self, user_id: str) -> list[str]:
+        return self._run(lambda conn: [
+            row[0] for row in conn.execute(
+                """SELECT team_name FROM cricket_alert_subscriptions
+                   WHERE user_id = ? AND active = 1 ORDER BY team_name""",
+                (user_id,),
+            ).fetchall()
+        ])
+
+    def unsubscribe_cricket_alert(self, user_id: str, team_name: str) -> bool:
+        return self._run(lambda conn: conn.execute(
+            """UPDATE cricket_alert_subscriptions SET active = 0
+               WHERE user_id = ? AND lower(team_name) = lower(?) AND active = 1""",
+            (user_id, team_name.strip()),
+        ).rowcount == 1)
+
 
 repository = BotRepository()
