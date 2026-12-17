@@ -46,6 +46,8 @@ class FakeRepository:
         }
         self.answered = False
         self.cricket_teams = []
+        self.audit_events = []
+        self.suspended = set()
 
     def create_note(self, user_id, title, body):
         self.notes.append((user_id, title, body))
@@ -98,6 +100,34 @@ class FakeRepository:
         before = len(self.cricket_teams)
         self.cricket_teams = [item for item in self.cricket_teams if item.lower() != team.lower()]
         return len(self.cricket_teams) != before
+
+    def admin_audit(self, actor, action, target="", details=""):
+        self.audit_events.append((actor, action, target, details))
+
+    def admin_list_users(self, limit=20):
+        return [{"whatsapp_id": "user-2", "display_name": "Learner",
+                 "role": "user", "is_suspended": int("user-2" in self.suspended)}]
+
+    def admin_get_user(self, target):
+        if target != "user-2":
+            return None
+        return {"whatsapp_id": target, "display_name": "Learner", "role": "user",
+                "is_suspended": int(target in self.suspended), "created_at": "2026-12-17"}
+
+    def admin_set_suspended(self, actor, target, suspended):
+        if actor == target:
+            raise ValueError("Admins cannot suspend their own account.")
+        if target != "user-2":
+            return False
+        if suspended:
+            self.suspended.add(target)
+        else:
+            self.suspended.discard(target)
+        self.audit_events.append((actor, "user_suspended" if suspended else "user_unsuspended", target, ""))
+        return True
+
+    def admin_list_audit(self, limit=10):
+        return [("admin-1", "user_suspended", "user-2", "2026-12-17")]
 
 
 def test_note_command_saves_note():
@@ -154,4 +184,29 @@ def test_cricket_subscription_commands():
     assert "disabled" in removed
     assert "no cricket subscriptions" in asyncio.run(
         handle_command("/cricket-alerts", "u1", "c1", repo)
+    )
+
+
+def test_admin_commands_require_allowlist_authorization():
+    repo = FakeRepository()
+    reply = asyncio.run(handle_command("/admin-users", "intruder", "c1", repo))
+    assert "Access denied" in reply
+    assert repo.audit_events[0][1] == "unauthorized_admin_command"
+
+
+def test_authorized_admin_can_list_and_suspend_users():
+    repo = FakeRepository()
+    help_text = asyncio.run(handle_command("/admin-help", "admin-1", "c1", repo, True))
+    assert "/admin-suspend" in help_text
+    users = asyncio.run(handle_command("/admin-users", "admin-1", "c1", repo, True))
+    assert "user-2" in users
+    suspended = asyncio.run(handle_command("/admin-suspend user-2", "admin-1", "c1", repo, True))
+    assert "suspended" in suspended
+    assert "SUSPENDED" in asyncio.run(
+        handle_command("/admin-user user-2", "admin-1", "c1", repo, True)
+    )
+    restored = asyncio.run(handle_command("/admin-unsuspend user-2", "admin-1", "c1", repo, True))
+    assert "restored" in restored
+    assert "user_suspended" in asyncio.run(
+        handle_command("/admin-audit", "admin-1", "c1", repo, True)
     )
