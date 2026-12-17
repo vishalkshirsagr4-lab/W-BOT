@@ -77,7 +77,7 @@ def _format_question(question: dict) -> str:
     return f"🧠 {question['category']} quiz\n\n{question['question']}\n{options}\n\nReply with /answer A, /answer B, /answer C or /answer D."
 
 
-async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_authorized: bool = False) -> Optional[str]:
+async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_authorized: bool = False, message_id: str = "") -> Optional[str]:
     command, _, argument = text.strip().partition(" ")
     command = command.lower()
 
@@ -159,7 +159,7 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_au
         title, separator, body = argument.partition("|")
         if not separator or not title.strip() or not body.strip():
             return "Usage: /note title | note details"
-        await asyncio.to_thread(repo.create_note, sender_id, title.strip(), body.strip())
+        await asyncio.to_thread(repo.create_note, sender_id, title.strip(), body.strip(), message_id or None)
         return "Note saved."
     if command == "/notes":
         notes = await asyncio.to_thread(repo.list_notes, sender_id)
@@ -171,7 +171,7 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_au
             subject, title, url, resource_type = parse_study_resource(argument)
         except ValueError as exc:
             return str(exc)
-        await asyncio.to_thread(repo.create_study_resource, sender_id, subject, title, url, resource_type)
+        await asyncio.to_thread(repo.create_study_resource, sender_id, subject, title, url, resource_type, "", message_id or None)
         return "Study resource shared successfully."
     if command == "/resources":
         if not argument.strip():
@@ -189,7 +189,7 @@ async def handle_command(text: str, sender_id: str, chat_id: str, repo, admin_au
             due, body = parse_reminder(argument)
         except ValueError as exc:
             return str(exc)
-        await asyncio.to_thread(repo.create_reminder, sender_id, body, due)
+        await asyncio.to_thread(repo.create_reminder, sender_id, body, due, message_id or None)
         return f"Reminder saved for {due.isoformat()}."
     if command == "/reminders":
         reminders = await asyncio.to_thread(repo.list_reminders, sender_id)
