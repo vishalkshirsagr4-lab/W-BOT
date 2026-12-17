@@ -42,13 +42,19 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
             answer = command_reply
         else:
             history = await asyncio.to_thread(repository.get_history, payload.chat_id, payload.sender_id)
-            # The current inbound message is already persisted in history.
-            messages = [{"role": "system", "content": system_prompt(text.lower().startswith("/study "))}]
+            normalized = text.lower()
+            is_study = normalized.startswith(("/study ", "/explain "))
+            messages = [{"role": "system", "content": system_prompt(is_study)}]
             messages.extend(history[-13:])
-            if text.lower().startswith("/study "):
+            if normalized.startswith("/study "):
                 messages[-1] = {
                     "role": "user",
-                    "content": "Explain this study question step by step: " + text[7:].strip(),
+                    "content": "Explain this study question step by step, define difficult words, and give one simple example: " + text[7:].strip(),
+                }
+            elif normalized.startswith("/explain "):
+                messages[-1] = {
+                    "role": "user",
+                    "content": "Explain this topic in simple beginner-friendly language, step by step, with an example: " + text[9:].strip(),
                 }
             try:
                 ai = GroqAI()
@@ -71,7 +77,6 @@ async def process_message(payload: IncomingMessage) -> dict[str, str]:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Message processing or database operation failed") from exc
-
 
 
 @router.get("/reminders/due", dependencies=[Depends(require_gateway_token)])
