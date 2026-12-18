@@ -4,6 +4,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import { randomUUID } from 'node:crypto';
 import pino from 'pino';
+import qrcode from 'qrcode-terminal';
 import { config } from './config.js';
 
 let reconnectAttempts = 0;
@@ -13,7 +14,6 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   const sock = makeWASocket({
     auth: state,
     logger: logger.child({ component: 'baileys' }),
-    printQRInTerminal: true,
     markOnlineOnConnect: false,
     syncFullHistory: false,
   });
@@ -64,7 +64,11 @@ export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   }
 
   sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      logger.info('Scan this QR code with WhatsApp:');
+      qrcode.generate(qr, { small: true });
+    }
     if (connection) onState(connection);
     if (connection === 'open') {
       reconnectAttempts = 0;
