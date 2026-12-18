@@ -1,6 +1,7 @@
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
+  fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 import { randomUUID } from 'node:crypto';
 import pino from 'pino';
@@ -11,7 +12,11 @@ let reconnectAttempts = 0;
 
 export async function startWhatsApp({ onState, onMessage, logger = pino() }) {
   const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+  const { version, isLatest } = await fetchLatestWaWebVersion();
+  logger.info({ version, isLatest }, 'Using WhatsApp Web version');
+
   const sock = makeWASocket({
+    version,
     auth: state,
     logger: logger.child({ component: 'baileys' }),
     markOnlineOnConnect: false,
