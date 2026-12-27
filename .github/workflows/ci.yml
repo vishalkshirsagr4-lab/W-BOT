@@ -2,9 +2,9 @@ name: W-BOT checks
 
 on:
   push:
-    branches: [main, 'rebuild/**']
+    branches: [main, 'rebuild/**', 'aws/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'rebuild/**']
 
 jobs:
   python:
@@ -30,3 +30,10 @@ jobs:
           node-version: '22'
       - run: npm install
       - run: npm test
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
