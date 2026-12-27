@@ -14,7 +14,7 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', whatsapp: connectionState });
 });
 
-app.listen(config.port, '0.0.0.0', async () => {
+const server = app.listen(config.port, '0.0.0.0', async () => {
   logger.info({ port: config.port }, 'WhatsApp gateway listening');
   try {
     await startWhatsApp({
@@ -35,6 +35,9 @@ app.listen(config.port, '0.0.0.0', async () => {
     });
   } catch (error) {
     logger.error({ err: error }, 'WhatsApp startup failed');
-    process.exitCode = 1;
+    // Close the HTTP listener so Docker can observe the non-zero exit and restart the container.
+    server.close(() => {
+      process.exitCode = 1;
+    });
   }
 });
