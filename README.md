@@ -71,4 +71,4 @@ Quiz progress is stored per WhatsApp user in Turso. A user can resume an unanswe
 
 Baileys is an unofficial WhatsApp Web client library and may break when WhatsApp changes its protocol. Use only with an account you control and follow WhatsApp's terms. Never expose pairing QR codes or session files publicly. Keep all secrets in environment variables; never commit `.env` or session files.
 
-See [docs/REBUILD_ARCHITECTURE.md](docs/REBUILD_ARCHITECTURE.md) for service boundaries and remaining work.
+See [docs/REBUILD_ARCHITECTURE.md](docs/REBUILD_ARCHITECTURE.md) for service boundaries and remaining work. For Ubuntu EC2 deployment, follow [docs/AWS_EC2_DEPLOYMENT.md](docs/AWS_EC2_DEPLOYMENT.md).
