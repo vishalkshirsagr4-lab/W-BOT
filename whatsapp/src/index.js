@@ -14,7 +14,7 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', whatsapp: connectionState });
 });
 
-const server = app.listen(config.port, '0..0.0', async () => {
+const server = app.listen(config.port, '0.0.0.0', async () => {
   logger.info({ port: config.port }, 'WhatsApp gateway listening');
   try {
     await startWhatsApp({
